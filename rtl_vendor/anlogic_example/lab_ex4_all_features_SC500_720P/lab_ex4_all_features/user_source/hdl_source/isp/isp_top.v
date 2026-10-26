@@ -292,7 +292,16 @@ gray_binary_96 #(
 //   tready 侧：本条链本来就无反压（`awb_O_tready = gb_O_tready`，而顶层
 //   I_tready 悬空），故这里不做 ready 门控，与既有结构一致。
 // ---------------------------------------------------------------------------
-reg [95:0] ct_pipe_tdata;
+//  ★ 2026-10-26：给本分支的输入捕获寄存器加 keep
+//    TD 在逻辑优化阶段会做**寄存器合并**（SYN-1016 "Merged N instances"），
+//    结果把 ct_pipe_tdata 的某几位与 target_detect 的同名逻辑并到了一起，
+//    于是卡通分支的 ERAM 写地址要跨半个芯片去取数，
+//    布线后最差路径变成 "ct_pipe_tdata[45] → u_cartoon_96/ramread0"，
+//    9 级逻辑里 net 占了 5.6 ns（61%）。
+//    这里显式 keep，阻止跨模块合并，让捕获寄存器留在卡通分支自己的输入侧。
+//    代价：96 个触发器不再被复用（<1% 的寄存器量），换来放置局部性。
+// ---------------------------------------------------------------------------
+(* keep = "true" *) reg [95:0] ct_pipe_tdata;
 reg        ct_pipe_tvalid;
 reg        ct_pipe_tuser;
 reg        ct_pipe_tlast;

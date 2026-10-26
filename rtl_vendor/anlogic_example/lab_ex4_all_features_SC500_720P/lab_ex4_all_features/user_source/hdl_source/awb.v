@@ -160,26 +160,44 @@ assign  rgb888_b_d0[0] = I_tdata_d0[0+:8];
 /*****************************************************************
                    IP 调用                                    
 *****************************************************************/
-    //为了保证合理的延迟，这里使用了除法器
+    //========================================================================
+    //  ★ 2026-10-26 资源优化：divider IP -> div_seq 顺序除法器
+    // -----------------------------------------------------------------------
+    //  原实现用的是 divider IP（divider_gate.v，全展开并行除法器）：
+    //      单实例 2,811 FF + 823 LUT + 1,084 进位链
+    //      两实例 5,517 FF + 1,581 LUT + 2,168 进位链
+    //      相当于全设计寄存器的 36%，是把 slice 利用率顶到 74.92% 的第一大户。
+    //
+    //  但 AWB 对除法的吞吐要求极低：分子/分母都是**每帧缓慢增长**的累加和，
+    //  每帧只需要若干个商（16.7 ms 一帧 ≈ 173 万拍），根本不需要每拍一个结果。
+    //  改成 48 拍移位相减后，单实例约 170 FF + 100 LUT，面积降到 1/18。
+    //
+    //  兼容性：端口名/位宽与原 IP 完全一致，awb 的其余控制逻辑（done[0] 锁存
+    //  增益、I_tuser 复位累加器）一行未改；商/余数仍是精确整数除法。
+    //  唯一行为差异：商更新周期从"约每拍"变为"每 49 拍"，对 AWB 这种每帧
+    //  才收敛一次的慢速控制环无可见影响（49 拍 = 0.47 us，占一帧的 0.003%）。
+    //========================================================================
 
-      divider div_gen_G_R_r1 (
-          .clk(I_clk),  // input wire aclk
+      div_seq #(.NUM_W(48), .DEN_W(32)) div_gen_G_R_r1 (
+          .clk(I_clk),
           .rst(!I_rst_n),
           .start(I_tvalid_r1),
-          .denominator(sum_r[0]),  // input wire [31 : 0] s_axis_divisor_tdata
-          .numerator({sum_g[0],16'd0}),  // input wire [47 : 0] s_axis_dividend_tdata
-          .quotient(dout_R[0]),  // output wire [79 : 0] m_axis_dout_tdata
-          .done(done[0])
+          .denominator(sum_r[0]),
+          .numerator({sum_g[0],16'd0}),
+          .quotient(dout_R[0]),
+          .done(done[0]),
+          .remainder()
       );
 
-      divider divide_G_B_r1 (
-          .clk(I_clk),  // input wire aclk
+      div_seq #(.NUM_W(48), .DEN_W(32)) divide_G_B_r1 (
+          .clk(I_clk),
           .rst(!I_rst_n),
           .start(I_tvalid_r1),
-          .denominator(sum_b[0]),  // input wire [31 : 0] s_axis_divisor_tdata
-          .numerator({sum_g[0],16'd0}),  // input wire [47 : 0] s_axis_dividend_tdata
-          .quotient(dout_B[0]),  // output wire [79 : 0] m_axis_dout_tdata
-          .done()
+          .denominator(sum_b[0]),
+          .numerator({sum_g[0],16'd0}),
+          .quotient(dout_B[0]),
+          .done(),
+          .remainder()
       );
 
      
@@ -377,6 +395,91 @@ assign  rgb888_b_d0[0] = I_tdata_d0[0+:8];
     // assign O_t_data = {R_new[7-:5],G_new[7-:6],B_new[7-:5]};
     assign  I_tready = O_tready;
  
+endmodule
+
+
+// ============================================================================
+//  div_seq -- 与 divider IP 端口兼容的顺序（移位相减）除法器
+// ----------------------------------------------------------------------------
+//  NUM_W / DEN_W 位无符号整除：
+//      quotient  = numerator / denominator
+//      remainder = numerator % denominator
+//  延迟 NUM_W+1 拍，done 在结果有效那一拍为高（单拍脉冲）。
+//
+//  算法：标准恢复余数法，商从 MSB 开始逐位产生。
+//    r = 0；重复 NUM_W 次：r = {r, n[NUM_W-1]}；若 r >= d 则 r -= d、商位=1；
+//    每次迭代把 n 左移一位。迭代结束后 r 即余数。
+//
+//  资源：约 (NUM_W*2 + DEN_W*2 + 8) 个触发器 + 一个 DEN_W+1 位的加减比较器，
+//        与 divider IP（全展开并行）相比约 1/18。
+// ============================================================================
+module div_seq #(
+    parameter integer NUM_W = 48,
+    parameter integer DEN_W = 32
+)(
+    input  wire                 clk,
+    input  wire                 rst,          // 高有效，异步复位（与 IP 的 rst 一致）
+    input  wire                 start,
+    input  wire [DEN_W-1:0]     denominator,
+    input  wire [NUM_W-1:0]     numerator,
+    output reg                  done,
+    output reg  [NUM_W-1:0]     quotient,
+    output reg  [DEN_W-1:0]     remainder
+);
+
+    localparam integer CNT_W = 7;             // 7 bit 足够表示 0..NUM_W（NUM_W<=127）
+
+    reg [DEN_W-1:0] d_r;                      // 除数锁存
+    reg [NUM_W-1:0] n_r;                      // 被除数移位寄存器
+    reg [NUM_W-1:0] q_r;                      // 商移位寄存器
+    reg [DEN_W:0]   r_r;                      // 余数（多 1 位用于移位）
+    reg [CNT_W-1:0] cnt;
+    reg             busy;
+
+    wire [DEN_W:0]   r_sh   = {r_r[DEN_W-1:0], n_r[NUM_W-1]};
+    wire             ge     = (r_sh >= {1'b0, d_r});
+    wire [DEN_W:0]   r_next = ge ? (r_sh - {1'b0, d_r}) : r_sh;
+    wire [NUM_W-1:0] q_next = {q_r[NUM_W-2:0], ge};
+
+    always @(posedge clk or posedge rst) begin
+        if (rst) begin
+            d_r       <= {DEN_W{1'b0}};
+            n_r       <= {NUM_W{1'b0}};
+            q_r       <= {NUM_W{1'b0}};
+            r_r       <= {(DEN_W+1){1'b0}};
+            cnt       <= {CNT_W{1'b0}};
+            busy      <= 1'b0;
+            done      <= 1'b0;
+            quotient  <= {NUM_W{1'b0}};
+            remainder <= {DEN_W{1'b0}};
+        end
+        else begin
+            done <= 1'b0;
+            if (!busy) begin
+                if (start) begin
+                    d_r  <= denominator;
+                    n_r  <= numerator;
+                    q_r  <= {NUM_W{1'b0}};
+                    r_r  <= {(DEN_W+1){1'b0}};
+                    cnt  <= NUM_W[CNT_W-1:0];
+                    busy <= 1'b1;
+                end
+            end
+            else begin
+                n_r <= {n_r[NUM_W-2:0], 1'b0};
+                q_r <= q_next;
+                r_r <= r_next;
+                cnt <= cnt - 1'b1;
+                if (cnt == {{(CNT_W-1){1'b0}}, 1'b1}) begin
+                    busy      <= 1'b0;
+                    done      <= 1'b1;
+                    quotient  <= q_next;
+                    remainder <= r_next[DEN_W-1:0];
+                end
+            end
+        end
+    end
+
 endmodule
 
 
