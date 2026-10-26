@@ -305,10 +305,37 @@ module target_detect_96 #(
         end
     endfunction
 
-    wire [2:0] beat_hits = { 2'd0, warm_pix(p0_r,p0_g,p0_b) }
-                         + { 2'd0, warm_pix(p1_r,p1_g,p1_b) }
-                         + { 2'd0, warm_pix(p2_r,p2_g,p2_b) }
-                         + { 2'd0, warm_pix(p3_r,p3_g,p3_b) };
+    // ================================================================
+    //  ★ 2026-10-21：输入打一拍（SC520CS 的 MIPI 字节时钟 103.5 MHz）
+    // ------------------------------------------------------------------
+    //  warm_pix() 是三套判据的组合逻辑（比值判据里还有 G×49 的 3 项移位加法），
+    //  再串上 4 点求和、tile 命中累加、tx/ty 极值更新。60 MHz 时余量够，
+    //  103.5 MHz（9.66 ns）下成了本域最差路径：
+    //      TD: 12.403 ns / 16 级（ADDER×6），起点 u_awb/mult6 → 终点 tx_min_reg[0]
+    //  ⇒ 先把 4 个像素的"命中位"打一拍，4 点求和与后续累加留在寄存器之后。
+    //  整体延后 1 拍；行/块/帧边界全由拍数推出，valid/tuser 同步打一拍，
+    //  相位语义不变（P5 的相位 bug 正是"数据与标记不同拍"造成的，这里刻意对齐）。
+    // ================================================================
+    wire [3:0] w_pix_hit = { warm_pix(p3_r,p3_g,p3_b), warm_pix(p2_r,p2_g,p2_b),
+                             warm_pix(p1_r,p1_g,p1_b), warm_pix(p0_r,p0_g,p0_b) };
+
+    reg [3:0] W_hit_r;
+    reg       W_vld_r;
+    reg       W_usr_r;
+    always @(posedge I_clk or negedge I_rst_n) begin
+        if (!I_rst_n) begin
+            W_hit_r <= 4'd0;
+            W_vld_r <= 1'b0;
+            W_usr_r <= 1'b0;
+        end else begin
+            W_hit_r <= w_pix_hit;
+            W_vld_r <= I_tvalid;
+            W_usr_r <= I_tuser;
+        end
+    end
+
+    wire [2:0] beat_hits = { 2'd0, W_hit_r[0] } + { 2'd0, W_hit_r[1] }
+                         + { 2'd0, W_hit_r[2] } + { 2'd0, W_hit_r[3] };
 
     // ================================================================ 行列计数
     reg [4:0]  col_in_tile;     // 0..BEAT_PER_TILE-1
@@ -369,7 +396,7 @@ module target_detect_96 #(
     //     做法：把 P_* 在**对齐那一拍强制为 (0,0)**，让它作为新帧第 0 拍被正常处理。
     //     ⇒ 一拍不丢、不漂移。
     // ===========================================================================
-    wire w_align = I_tvalid && I_tuser && (ALIGN_ON_TUSER != 0);
+    wire w_align = W_vld_r && W_usr_r && (ALIGN_ON_TUSER != 0);
 
     wire [3:0] P_tile_x = w_align ? 4'd0 : tile_x;
     wire [4:0] P_col    = w_align ? 5'd0 : col_in_tile;
@@ -386,7 +413,7 @@ module target_detect_96 #(
 
     // ---- 边界（全部由拍数推出）----
     //   行尾  = 最后一个 tile 列的第 20 拍到达时
-    wire       line_end      = I_tvalid && (P_col == BEAT_PER_TILE - 1) &&
+    wire       line_end      = W_vld_r && (P_col == BEAT_PER_TILE - 1) &&
                                           (P_tile_x == TILE_COLS - 1);
     wire       tile_row_end  = line_end && (P_line == TILE_PX - 1);
     wire       frame_end     = tile_row_end && (P_tile_y == TILE_ROWS - 1);
@@ -477,7 +504,7 @@ module target_detect_96 #(
     // 探测点：tile 行 4、tile 列 8 的左上角那一拍 ⇒ x=640, y=320（画面中心附近）
     //  ⚠ 2026-09-27 起 `probe_en` **不再使用**（探测点已改为全帧自动锁定）。
     //    保留它只为了留下"原来固定在画面正中"这条历史记录，便于对照两次失败的测量。
-    wire       probe_en = I_tvalid && (P_tile_x == 4'd8) && (P_tile_y == 4'd4) &&
+    wire       probe_en = W_vld_r && (P_tile_x == 4'd8) && (P_tile_y == 4'd4) &&
                           (P_line == 7'd0) && (P_col == 5'd0);
     wire [15:0] probe_cb16 = chroma_cb(p0_r, p0_g, p0_b);
     wire [15:0] probe_cr16 = chroma_cr(p0_r, p0_g, p0_b);
@@ -509,7 +536,7 @@ module target_detect_96 #(
         end else begin
             O_frame_start <= 1'b0;              // 默认单拍
 
-            if (I_tvalid) begin
+            if (W_vld_r) begin
                 // ---------------- ⓪ ★ 诊断计数（临时）----------------
                 S_beat_cnt <= (S_beat_cnt == 18'h3FFFF) ? S_beat_cnt : (S_beat_cnt + 18'd1);
                 if (S_warm_cnt + {16'd0, beat_hits} > 20'hFFFFF)

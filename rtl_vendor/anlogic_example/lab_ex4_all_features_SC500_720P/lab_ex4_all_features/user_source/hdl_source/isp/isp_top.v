@@ -228,16 +228,45 @@ awb #(
 //    接口与 edge_detect_96 完全兼容（像素拆解 pix0=[95:72]…pix3=[23:0] 一致），
 //    且**不含行缓冲**（纯逐像素，IP 域只占 1 拍），不会影响 awb 的吞吐。
 // ---------------------------------------------------------------------------
+// ★ 2026-10-22：三个分支各加一级**本地输入捕获**（扇出拆分）
+//   AWB 输出同时驱动 gray_binary / cartoon / target_detect / motion_detect 四路，
+//   插了卡通的流水后，残余违例（−0.28~−0.38 ns）全部落在"AWB 输出寄存器 → 各分支"
+//   这一段，性质是**扇出与布线**，不是逻辑深度。
+//   办法：给每个分支在它自己输入端加一组捕获寄存器 —— 寄存器贴在消费者旁边，
+//   每个网络只驱动一组寄存器，扇出大幅下降。
+//   数据与 tuser/tlast/tvalid 同步延后一拍，各分支内部都按"自 tuser 起的拍数"推导
+//   行列，相对关系不变 ⇒ 画面内容不受影响；mux 前各分支各自带 tuser，互不干扰。
+// ---------------------------------------------------------------------------
+// 灰度/二值/反色分支的本地捕获
+reg [95:0] gb_pipe_tdata;
+reg        gb_pipe_tvalid;
+reg        gb_pipe_tuser;
+reg        gb_pipe_tlast;
+
+always @(posedge axi4s_video_aclk or negedge I_rst_n) begin
+    if (!I_rst_n) begin
+        gb_pipe_tdata  <= 96'd0;
+        gb_pipe_tvalid <= 1'b0;
+        gb_pipe_tuser  <= 1'b0;
+        gb_pipe_tlast  <= 1'b0;
+    end else begin
+        gb_pipe_tdata  <= awb_O_tdata;
+        gb_pipe_tvalid <= awb_O_tvalid;
+        gb_pipe_tuser  <= awb_O_tuser;
+        gb_pipe_tlast  <= awb_O_tlast;
+    end
+end
+
 gray_binary_96 #(
     .IMG_WIDTH (1280),
     .IMG_HEIGHT(720 )
 ) u_gray_binary_96 (
     .I_clk       (axi4s_video_aclk),
     .I_rst_n     (I_rst_n),
-    .I_tlast     (awb_O_tlast),
-    .I_tuser     (awb_O_tuser),
-    .I_tdata     (awb_O_tdata),
-    .I_tvalid    (awb_O_tvalid),
+    .I_tlast     (gb_pipe_tlast),
+    .I_tuser     (gb_pipe_tuser),
+    .I_tdata     (gb_pipe_tdata),
+    .I_tvalid    (gb_pipe_tvalid),
     .I_tready    (awb_O_tready),
     .I_mode      (I_img_mode),
     .I_threshold (I_img_threshold),
@@ -252,6 +281,36 @@ gray_binary_96 #(
 // ★ P4 新增：卡通化（颜色量化 + 形态学梯度描边）—— 扩展要求①
 //    输出接 mux 的 mode=4 侧。见模块头注释了解 3x3 窗口的实现方式。
 // ---------------------------------------------------------------------------
+// ★ 2026-10-22：AWB → cartoon_96 之间插一级流水（1 个寄存器组，99 个触发器）
+//   TD 布线后报告里 8 条负 slack 路径全部是 `u_awb → u_cartoon_96`
+//   （最差 −1.145 ns，终点多为行缓冲读口 ramread0_*），是卡通分支最长的一条
+//   组合路径。插一级寄存器把它打断，其余不动。
+//
+//   为什么不会错位：数据与 tuser/tlast/tvalid **同步延后一拍**，而卡通内部
+//   的行列地址是由"自 tuser 起的拍数"推导的 ⇒ 输入整体后移一拍，相对关系
+//   不变，画面内容不受影响（只是整条分支晚 1 拍输出）。
+//   tready 侧：本条链本来就无反压（`awb_O_tready = gb_O_tready`，而顶层
+//   I_tready 悬空），故这里不做 ready 门控，与既有结构一致。
+// ---------------------------------------------------------------------------
+reg [95:0] ct_pipe_tdata;
+reg        ct_pipe_tvalid;
+reg        ct_pipe_tuser;
+reg        ct_pipe_tlast;
+
+always @(posedge axi4s_video_aclk or negedge I_rst_n) begin
+    if (!I_rst_n) begin
+        ct_pipe_tdata  <= 96'd0;
+        ct_pipe_tvalid <= 1'b0;
+        ct_pipe_tuser  <= 1'b0;
+        ct_pipe_tlast  <= 1'b0;
+    end else begin
+        ct_pipe_tdata  <= awb_O_tdata;
+        ct_pipe_tvalid <= awb_O_tvalid;
+        ct_pipe_tuser  <= awb_O_tuser;
+        ct_pipe_tlast  <= awb_O_tlast;
+    end
+end
+
 cartoon_96 #(
     .IMG_WIDTH (1280),
     .IMG_HEIGHT(720),
@@ -259,10 +318,10 @@ cartoon_96 #(
 ) u_cartoon_96 (
     .I_clk      (axi4s_video_aclk),
     .I_rst_n    (I_rst_n),
-    .I_tlast    (awb_O_tlast),
-    .I_tuser    (awb_O_tuser),
-    .I_tdata    (awb_O_tdata),
-    .I_tvalid   (awb_O_tvalid),
+    .I_tlast    (ct_pipe_tlast),
+    .I_tuser    (ct_pipe_tuser),
+    .I_tdata    (ct_pipe_tdata),
+    .I_tvalid   (ct_pipe_tvalid),
     .I_tready   (awb_O_tready),
     .I_grad_th  (I_cartoon_th),
     .O_tlast    (ct_O_tlast),
@@ -280,16 +339,36 @@ cartoon_96 #(
 //    检测精度靠 tile 投影统计（16×9 个 80×80 tile），不做连通域标记。
 //    详见 target_detect_96.v 头注释（含"为什么放 ISP 域"的实测依据）。
 // ---------------------------------------------------------------------------
+// 目标检测分支的本地捕获（同上：拆分 AWB 输出的扇出）
+reg [95:0] tg_pipe_tdata;
+reg        tg_pipe_tvalid;
+reg        tg_pipe_tuser;
+reg        tg_pipe_tlast;
+
+always @(posedge axi4s_video_aclk or negedge I_rst_n) begin
+    if (!I_rst_n) begin
+        tg_pipe_tdata  <= 96'd0;
+        tg_pipe_tvalid <= 1'b0;
+        tg_pipe_tuser  <= 1'b0;
+        tg_pipe_tlast  <= 1'b0;
+    end else begin
+        tg_pipe_tdata  <= awb_O_tdata;
+        tg_pipe_tvalid <= awb_O_tvalid;
+        tg_pipe_tuser  <= awb_O_tuser;
+        tg_pipe_tlast  <= awb_O_tlast;
+    end
+end
+
 target_detect_96 #(
     .IMG_WIDTH (1280),
     .IMG_HEIGHT(720 )
 ) u_target_detect_96 (
     .I_clk        (axi4s_video_aclk),
     .I_rst_n      (I_rst_n),
-    .I_tlast      (awb_O_tlast),
-    .I_tuser      (awb_O_tuser),
-    .I_tdata      (awb_O_tdata),
-    .I_tvalid     (awb_O_tvalid),
+    .I_tlast      (tg_pipe_tlast),
+    .I_tuser      (tg_pipe_tuser),
+    .I_tdata      (tg_pipe_tdata),
+    .I_tvalid     (tg_pipe_tvalid),
     .I_tready     (1'b1),                  // 旁观者：无反压
     .O_x_min      (O_tgt_x_min),
     .O_x_max      (O_tgt_x_max),
@@ -322,14 +401,31 @@ target_detect_96 #(
 //      · 零除法、零 `*`（铁律三）。
 //    详见 luma_stats.v 头注释。
 // ---------------------------------------------------------------------------
+// ★ 2026-10-22：ls 分支的本地输入捕获（拆分 AWB 输出的扇出）
+reg [95:0] ls_pipe_tdata;
+reg        ls_pipe_tvalid;
+reg        ls_pipe_tuser;
+
+always @(posedge axi4s_video_aclk or negedge I_rst_n) begin
+    if (!I_rst_n) begin
+        ls_pipe_tdata  <= 96'd0;
+        ls_pipe_tvalid <= 1'b0;
+        ls_pipe_tuser  <= 1'b0;
+    end else begin
+        ls_pipe_tdata  <= awb_O_tdata;
+        ls_pipe_tvalid <= awb_O_tvalid;
+        ls_pipe_tuser  <= awb_O_tuser;
+    end
+end
+
 luma_stats #(
     .IMG_WIDTH (1280),
     .IMG_HEIGHT(720 )
 ) u_luma_stats (
     .I_clk        (axi4s_video_aclk),
     .I_rst_n      (I_rst_n),
-    .I_tdata      (awb_O_tdata),
-    .I_tvalid     (awb_O_tvalid),
+    .I_tdata      (ls_pipe_tdata),
+    .I_tvalid     (ls_pipe_tvalid),
     .O_sum        (O_ae_sum),
     .O_clip       (O_ae_clip),
     .O_dark       (),
@@ -346,15 +442,32 @@ luma_stats #(
 //      · 亮度代理用 **G 通道**（差分运算只需单调一致，省掉 77/150/29 的移位加法）。
 //    详见 motion_detect.v 头注释与 doc/analysis/P7设计-运动目标检测.md。
 // ---------------------------------------------------------------------------
+// ★ 2026-10-22：mt 分支的本地输入捕获（拆分 AWB 输出的扇出）
+reg [95:0] mt_pipe_tdata;
+reg        mt_pipe_tvalid;
+reg        mt_pipe_tuser;
+
+always @(posedge axi4s_video_aclk or negedge I_rst_n) begin
+    if (!I_rst_n) begin
+        mt_pipe_tdata  <= 96'd0;
+        mt_pipe_tvalid <= 1'b0;
+        mt_pipe_tuser  <= 1'b0;
+    end else begin
+        mt_pipe_tdata  <= awb_O_tdata;
+        mt_pipe_tvalid <= awb_O_tvalid;
+        mt_pipe_tuser  <= awb_O_tuser;
+    end
+end
+
 motion_detect #(
     .IMG_WIDTH (1280),
     .IMG_HEIGHT(720 )
 ) u_motion_detect (
     .I_clk        (axi4s_video_aclk),
     .I_rst_n      (I_rst_n),
-    .I_tuser      (awb_O_tuser),        // 仅用于帧相位对齐（与 target_detect_96 同一套论证）
-    .I_tdata      (awb_O_tdata),
-    .I_tvalid     (awb_O_tvalid),
+    .I_tuser      (mt_pipe_tuser),        // 仅用于帧相位对齐（与 target_detect_96 同一套论证）
+    .I_tdata      (mt_pipe_tdata),
+    .I_tvalid     (mt_pipe_tvalid),
     .O_x_min      (O_mot_x_min),
     .O_x_max      (O_mot_x_max),
     .O_y_min      (O_mot_y_min),

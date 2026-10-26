@@ -129,12 +129,33 @@ module luma_stats #(
     wire [7:0]  y2 = y2_16[7:0];
     wire [7:0]  y3 = y3_16[7:0];
 
+    // ================================================================
+    // 1b. ★ 2026-10-21：输入打一拍（SC520CS 的 MIPI 字节时钟 103.5 MHz）
+    // ------------------------------------------------------------------
+    //  原来 luma77（移位加法树）→ 4 点求和 → 32 位累加 全在一拍内组合完成。
+    //  60 MHz（16.67 ns 预算）时没问题；103.5 MHz（9.66 ns）时成了本域最差路径：
+    //      TD: 12.36 ns / 14 级，起点 u_awb/mult0 → 终点 S_sum_reg[26]
+    //  ⇒ 4 个像素的 Y 先打一拍，求和与累加留在寄存器之后。
+    //  代价：整帧统计晚 1 拍；O_tog 每帧只翻一次，AE 闭环无感。
+    // ================================================================
+    reg [7:0] Y0_r, Y1_r, Y2_r, Y3_r;
+    reg       I_tvalid_r;
+    always @(posedge I_clk or negedge I_rst_n) begin
+        if (!I_rst_n) begin
+            Y0_r <= 8'd0; Y1_r <= 8'd0; Y2_r <= 8'd0; Y3_r <= 8'd0;
+            I_tvalid_r <= 1'b0;
+        end else begin
+            Y0_r <= y0; Y1_r <= y1; Y2_r <= y2; Y3_r <= y3;
+            I_tvalid_r <= I_tvalid;
+        end
+    end
+
     // ---- 本拍小计（树形归约，避免串行加法链）----
-    wire [9:0]  y_beat   = {2'd0, y0} + {2'd0, y1} + {2'd0, y2} + {2'd0, y3};
-    wire [2:0]  clip_beat = {2'd0, (y0 >= CLIP_TH)} + {2'd0, (y1 >= CLIP_TH)}
-                          + {2'd0, (y2 >= CLIP_TH)} + {2'd0, (y3 >= CLIP_TH)};
-    wire [2:0]  dark_beat = {2'd0, (y0 <= DARK_TH)} + {2'd0, (y1 <= DARK_TH)}
-                          + {2'd0, (y2 <= DARK_TH)} + {2'd0, (y3 <= DARK_TH)};
+    wire [9:0]  y_beat   = {2'd0, Y0_r} + {2'd0, Y1_r} + {2'd0, Y2_r} + {2'd0, Y3_r};
+    wire [2:0]  clip_beat = {2'd0, (Y0_r >= CLIP_TH)} + {2'd0, (Y1_r >= CLIP_TH)}
+                          + {2'd0, (Y2_r >= CLIP_TH)} + {2'd0, (Y3_r >= CLIP_TH)};
+    wire [2:0]  dark_beat = {2'd0, (Y0_r <= DARK_TH)} + {2'd0, (Y1_r <= DARK_TH)}
+                          + {2'd0, (Y2_r <= DARK_TH)} + {2'd0, (Y3_r <= DARK_TH)};
 
     // ================================================================
     // 2. 帧累加器 + 拍计数（★ 只用 I_tvalid 计拍，不看 tuser/tlast）
@@ -149,7 +170,7 @@ module luma_stats #(
     wire [19:0] w_clip_nxt = S_clip + {17'd0, clip_beat};
     wire [19:0] w_dark_nxt = S_dark + {17'd0, dark_beat};
 
-    wire        w_frame_end = I_tvalid && (S_beat == LAST_BEAT);
+    wire        w_frame_end = I_tvalid_r && (S_beat == LAST_BEAT);
 
     // ================================================================
     // 3. ★★ 这里**故意不在这里算平均亮度**（布线实测教训，2026-09-22）
@@ -190,7 +211,7 @@ module luma_stats #(
         end else begin
             O_frame_done <= 1'b0;                 // 默认单拍
 
-            if (I_tvalid) begin
+            if (I_tvalid_r) begin
                 if (w_frame_end) begin
                     // ---- 帧末：本拍**计入**后再锁存（共 230400 个有效拍）----
                     O_sum        <= w_sum_nxt;

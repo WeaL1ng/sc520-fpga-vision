@@ -64,3 +64,5 @@ set_pin_assignment	{ O_led[2] }	{ LOCATION = C6;  IOSTANDARD = LVCMOS33; DRIVEST
 set_pin_assignment	{ O_led[3] }	{ LOCATION = D6;  IOSTANDARD = LVCMOS33; DRIVESTRENGTH = 8; PULLTYPE = NONE; }
 set_pin_assignment	{ O_buzzer }	{ LOCATION = C12; IOSTANDARD = LVCMOS33; DRIVESTRENGTH = 8; PULLTYPE = NONE; }
 
+## SW1 任务开关（2026-10-26 双场景）
+set_pin_assignment	{ I_task_sw }	{ LOCATION = A4; IOSTANDARD = LVCMOS33; PULLTYPE = PULLUP; }

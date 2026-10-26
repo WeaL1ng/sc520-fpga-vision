@@ -304,10 +304,32 @@ module motion_detect #(
 
     // ================================================================ 输入像素（G 通道代理）
     //   切片位置与 target_detect_96.v 完全一致（同一个 tap、同一套字节序）
-    wire [7:0] w_p0_g = I_tdata[87:80];
-    wire [7:0] w_p1_g = I_tdata[63:56];
-    wire [7:0] w_p2_g = I_tdata[39:32];
-    wire [7:0] w_p3_g = I_tdata[7:0];
+    // ================================================================
+    //  ★ 2026-10-21：输入端打一拍（SC520CS 的 MIPI 字节时钟 103.5 MHz）
+    // ------------------------------------------------------------------
+    //  第一轮加流水后，本域剩余的 147 个违例端点全部落在
+    //  gray_binary_96 的输出寄存器 → 本模块内部寄存器这条路径上
+    //  （TD: 11.556 ns / 15 级，其中跨模块长线 net 占 3.977 ns = 35%）。
+    //  ⇒ 4 个 G 字节与 tvalid / tuser **同拍**打一拍：三者必须一起延，
+    //     否则又成了 "数据与标记不同拍"（P5 相位 bug 的成因）。
+    // ================================================================
+    reg [7:0] G0_r, G1_r, G2_r, G3_r;
+    reg       V_r, U_r;
+    always @(posedge I_clk or negedge I_rst_n) begin
+        if (!I_rst_n) begin
+            G0_r <= 8'd0; G1_r <= 8'd0; G2_r <= 8'd0; G3_r <= 8'd0;
+            V_r  <= 1'b0; U_r  <= 1'b0;
+        end else begin
+            G0_r <= I_tdata[87:80]; G1_r <= I_tdata[63:56];
+            G2_r <= I_tdata[39:32]; G3_r <= I_tdata[7:0];
+            V_r  <= I_tvalid;       U_r  <= I_tuser;
+        end
+    end
+
+    wire [7:0] w_p0_g = G0_r;
+    wire [7:0] w_p1_g = G1_r;
+    wire [7:0] w_p2_g = G2_r;
+    wire [7:0] w_p3_g = G3_r;
 
     // 本拍 4 个 G 之和：≤ 4×255 = 1020（10 bit）
     wire [9:0] w_gsum = {2'b00, w_p0_g} + {2'b00, w_p1_g}
@@ -318,7 +340,7 @@ module motion_detect #(
     reg  [9:0] S_line;   // 0..719（IMG_HEIGHT-1）
 
     // ★ 帧相位对齐（照抄 target_detect_96.v）
-    wire w_align = I_tvalid && I_tuser && (ALIGN_ON_TUSER != 0);
+    wire w_align = V_r && U_r && (ALIGN_ON_TUSER != 0);
 
     wire [8:0] P_col  = w_align ? 9'd0 : S_col;
     wire [9:0] P_line = w_align ? 10'd0 : S_line;
@@ -364,10 +386,21 @@ module motion_detect #(
     wire [7:0]  w_blk = w_blk_sum[13:6];
 
     //   |cur − bg|：无符号相减，先比大小决定谁减谁（避免有符号运算）
+    //   ⚠ w_diff 仍保留（sigma-delta 更新方向、诊断要用），但**不再串在 w_mot 前面**
     wire [7:0]  w_diff = (w_blk >= S_bg_rd) ? (w_blk - S_bg_rd)
                                             : (S_bg_rd - w_blk);
 
-    wire w_mot = S_bg_init ? 1'b0 : (w_diff > MOT_TH);
+    // ★ 2026-10-23 时序优化（语义等价）：
+    //     |a−b| > T  ⟺  (a > b+T) || (b > a+T)
+    //   原写法是"相减再比较"（3 级），这里是两个 9 位加法并行 + 两个比较（2 级），
+    //   把最差路径上的减法器摘掉一级。
+    //   背景：TD 报告显示本模块 G0_r → S_ero_cnt 是最差路径（16 级 / 10 个 ADDER，
+    //   10.8 ns vs 9.66 ns 预算），这是其中一条可摘的级数。
+    wire [8:0] w_blk9 = {1'b0, w_blk};
+    wire [8:0] w_bg9  = {1'b0, S_bg_rd};
+    wire [8:0] w_th9  = {1'b0, MOT_TH};
+    wire w_mot = S_bg_init ? 1'b0
+               : ((w_blk9 > (w_bg9 + w_th9)) || (w_bg9 > (w_blk9 + w_th9)));
 
     //   sigma-delta 更新，**饱和**（9 位加减，用进/借位判溢出，无除法无乘法）
     wire [8:0] w_bg_up = {1'b0, S_bg_rd} + BG_STEP9;
@@ -381,10 +414,10 @@ module motion_detect #(
     //   ★ 写使能/写数据是组合给出的：即使综合器为满足 ERAM 端口时序把它们再打一拍，
     //     也只是把写回推迟一拍 —— 同一地址的下一次读在 320 拍后（累加器）或
     //     下一帧（背景），绝不会撞上 ⇒ **功能不受影响**（见文件头时序推导）。
-    wire        w_acc_we = I_tvalid && P_odd;                 // 每个块的奇数拍写回部分和
+    wire        w_acc_we = V_r && P_odd;                 // 每个块的奇数拍写回部分和
     wire [7:0]  w_acc_wa = S_acc_ra;
     wire [15:0] w_acc_wd = P_fin ? 16'd0 : w_blk_sum;         // 定稿行写 0 = 清累加器（一次写干两件事）
-    wire        w_bg_we  = I_tvalid && P_odd && P_fin;        // 只在定稿拍（一帧每块一次）
+    wire        w_bg_we  = V_r && P_odd && P_fin;        // 只在定稿拍（一帧每块一次）
     wire [13:0] w_bg_wa  = S_bg_ra;
     wire [7:0]  w_bg_wd  = w_bg_new;
 
@@ -468,7 +501,7 @@ module motion_detect #(
         end else begin
             O_frame_start <= 1'b0;   // 默认单拍
 
-            if (I_tvalid) begin
+            if (V_r) begin
                 // ---------------- ① 偶数拍：寄存本拍 G 之和（奇数拍要用）----------------
                 //   ★ 对齐那一拍也走这里（P_odd 被强制为 0）⇒ 这一拍**不丢**，
                 //     否则每帧漂 1 拍 = 4 像素（见文件头"漂移陷阱"）。

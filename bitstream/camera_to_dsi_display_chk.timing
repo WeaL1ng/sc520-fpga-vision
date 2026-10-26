@@ -9,7 +9,7 @@ Table of Contents
 7. checking soft fifo timing exception constraints(0) (HIGH)
 8. checking no path constraints(0) (MEDIUM)
 9. checking shadowed/ignored timing exception constraints(2) (MEDIUM)
-10. checking no input delay(35) (MEDIUM)
+10. checking no input delay(36) (MEDIUM)
 11. checking no output delay(70) (MEDIUM)
 12. checking partial input delay(1) (MEDIUM)
 13. checking partial output delay(0) (MEDIUM)
@@ -18,7 +18,7 @@ Table of Contents
 
 1. checking nets with no clock driven. (HIGH)
 ---------------------------------------------
-There is 1 clock net that with no clock driven by root clock pin: u_uicfgcs520/u_i2c/clkdiv_reg[0]_syn_5.oqb. (HIGH)
+There is 1 clock net that with no clock driven by root clock pin: u_uicfgcs520/u_i2c/scl_clk_reg_syn_9.oqa. (HIGH)
 
 	u_uicfgcs520/u_i2c/scl_clk
 
@@ -49,7 +49,7 @@ DummyNode in Model: PH1P_PHY_HD_PAD
 	IO_cam_sda_syn_2.ts
 
 DummyNode in Model: PH1P_PHY_LSLICE
-	u_isp_top/u_awb/sum_g[0]_reg[1]_syn_2.ofb
+	u_hdmi_tx/u_hdmi_1_4b_transmitter_core_wrapper/u_hdmi_tx_controller_wrapper/u_hdmi_video_data_assemble/O_video_data_ch1_reg[7]_syn_2.ofa
 
 4. checking invalid constraints. (HIGH)
 ---------------------------------------------
@@ -119,8 +119,8 @@ MCP/SMD Summary
 		Max Check
 		--------------------
 		     Total    Dominated     Shadowed      Ignored   Constraint
-		        50           14            0           36   set_max_delay -from [get_regs -nowarn {*/primary_addr_gray_reg[*]}] -to [get_regs -nowarn {*/sync_r1[*]}] -datapath_only 9.360
-		        36            0            0           36   set_max_delay -from [get_regs -nowarn {*/primary_addr_gray_reg[*]}] -to [get_regs -nowarn {*/sync_r1[*]}] -datapath_only 13.033
+		        36            0            0           36   set_max_delay -from [get_regs -nowarn {*/primary_addr_gray_reg[*]}] -to [get_regs -nowarn {*/sync_r1[*]}] -datapath_only 9.360
+		       228          192            0           36   set_max_delay -from [get_regs -nowarn {*/primary_addr_gray_reg[*]}] -to [get_regs -nowarn {*/sync_r1[*]}] -datapath_only 13.033
 
 		Min Check
 		--------------------
@@ -128,7 +128,7 @@ MCP/SMD Summary
 
 10. checking no input delay (MEDIUM)
 --------------------------
-There are 35 input ports that with no input delay specified. (MEDIUM)
+There are 36 input ports that with no input delay specified. (MEDIUM)
 
 	IO_cam_sda
 	IO_rx_clk_pad_n
@@ -143,6 +143,7 @@ There are 35 input ports that with no input delay specified. (MEDIUM)
 	I_button[1]
 	I_button[0]
 	I_rst_n
+	I_task_sw
 	ddr_dm[1]
 	ddr_dm[0]
 	ddr_dq[15]

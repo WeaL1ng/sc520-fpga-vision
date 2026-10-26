@@ -23,12 +23,17 @@ module key_mode_ctrl #(
     input  wire       I_clk,        // 23.81MHz
     input  wire       I_rst_n,      // 低有效异步复位（复位源是 PLL lock）
     input  wire [1:0] I_button,     // 原始异步按键，低有效（0=按下）
-    output reg  [2:0] O_mode,       // 模式寄存器（P4 扩为 3 位：0..7），复位值 3'b000
+output reg  [2:0] O_mode,       // 模式寄存器（P4 扩为 3 位：0..7），复位值 3'b000
     output reg  [1:0] O_btn_ae,     // 门控后的按键，低有效，复位值 2'b11
     // ★ P6 新增：短按 KEY2 → AE 自动/手动切换脉冲（单拍，高有效）
     //   为什么用 KEY2 短按：它原来**是空的**（红线1 之后 KEY1 短按专职切模式，
     //   KEY2 短按没有任何功能）⇒ 不占用任何既有手势，也不与长按调 AG 冲突。
     output reg        O_auto_tog
+    ,
+    input  wire        I_task_sw,    // ★ SW1(A4)：任务开关 0=医疗, 1=山地
+    output reg         O_task_mode,   // ★ 同步去抖后的任务模式
+    output reg         O_task_ld,     // ★ 任务切换单拍脉冲（装载默认模式）
+    output wire [2:0]  O_def_mode     // ★ 该任务的默认图像模式
 );
 
     // ================================================================
@@ -171,10 +176,13 @@ module key_mode_ctrl #(
     always @(posedge I_clk or negedge I_rst_n) begin
         if (!I_rst_n) begin
             S_pressed_d <= 2'b00;
-            O_mode      <= 3'b000;
+O_mode <= 3'b000;
             O_auto_tog  <= 1'b0;
         end else begin
             S_pressed_d <= S_pressed;
+            // ★ 双场景：任务切换那一拍**优先**装载该任务的默认图像模式
+            //   只装载一次；之后下面的按键逻辑仍可自由切换（不锁死）
+            if (O_task_ld) O_mode <= O_def_mode;
             O_auto_tog  <= 1'b0;      // ★ 默认单拍
             // ---- KEY0 短按释放沿：模式号**加一循环**（★ 红线1 改造）----
             //   原实现是 `O_mode[0] <= ~O_mode[0]`（翻转 1 位）。
@@ -186,8 +194,10 @@ module key_mode_ctrl #(
                 if (!S_in_long_0) begin
                     // P4：模式共 5 个（0 原图/1 灰度/2 二值化/3 反色/4 卡通），
                     //     取模 5 循环；不用位宽自然回绕（那会经过未定义的 5/6/7）。
-                    if (O_mode >= 3'd4) O_mode <= 3'd0;
+                    if (!O_task_ld) begin
+                if (O_mode >= 3'd4) O_mode <= 3'd0;
                     else                O_mode <= O_mode + 3'd1;
+            end
                 end
             end
             // ---- KEY1 短按：**不再改模式**，★ P6 起改为"AE 自动/手动切换" ----
@@ -214,5 +224,66 @@ module key_mode_ctrl #(
             O_btn_ae[1] <= (S_in_long_1 && S_pressed[1]) ? 1'b0 : 1'b1;
         end
     end
+
+
+// ============================================================================
+//  ★ 双场景（任务开关）—— 2026-10-26
+// ----------------------------------------------------------------------------
+//  板载 SW1(A4) 作任务开关：0 = 医疗搜救，1 = 山地寻找。
+//
+//  为什么放在本模块而不是新建文件：
+//    TD 的工程文件清单（.al / .prj）有内部簿记，**新增 .v 文件必须走 GUI**，
+//    而 GUI 又依赖 .al 完整。为绕开这条脆弱的路径，任务开关逻辑直接并入本文件
+//    （本文件已在工程里），只改内容、不改工程登记。
+//
+//  三条设计约束（来自 gpt 分支的教训）：
+//    ① 场景切换**只装载一次默认模式**，之后用户仍可用按键自由切换
+//       （gpt 分支每拍强制覆盖，导致医疗模式下按键完全失效）；
+//    ② 极性：山地 → 原图(0)，医疗 → 卡通化(4)
+//       （gpt 分支正好相反）；
+//    ③ 该信号用于 HDMI 域前必须在顶层做 2-FF 同步，不能在跨域处组合使用。
+//
+//  去抖：拨码开关是硬开关，但触点仍有抖动。这里用 10 ms 稳定窗口，
+//        比按键的 20 ms 短，拨动后响应更快。
+// ============================================================================
+localparam integer TASK_DEB_MS  = 10;
+localparam integer TASK_DEB_MAX = (CLK_FREQ_HZ / 1000) * TASK_DEB_MS;
+
+reg        S_task_s1, S_task_s2;     // SW1 两级同步
+reg [17:0] S_task_cnt;               // 去抖计数
+
+always @(posedge I_clk or negedge I_rst_n) begin
+    if (!I_rst_n) begin
+        S_task_s1 <= 1'b0;
+        S_task_s2 <= 1'b0;
+    end else begin
+        S_task_s1 <= I_task_sw;
+        S_task_s2 <= S_task_s1;
+    end
+end
+
+always @(posedge I_clk or negedge I_rst_n) begin
+    if (!I_rst_n) begin
+        O_task_mode <= 1'b0;         // 上电默认"医疗"
+        O_task_ld   <= 1'b0;
+        S_task_cnt  <= 18'd0;
+    end else begin
+        O_task_ld <= 1'b0;           // 默认单拍
+        if (S_task_s2 != O_task_mode) begin
+            if (S_task_cnt >= TASK_DEB_MAX - 1) begin
+                O_task_mode <= S_task_s2;   // 稳定 10 ms 才认
+                O_task_ld   <= 1'b1;
+                S_task_cnt  <= 18'd0;
+            end else begin
+                S_task_cnt <= S_task_cnt + 18'd1;
+            end
+        end else begin
+            S_task_cnt <= 18'd0;
+        end
+    end
+end
+
+// 场景默认图像模式：山地=原图(0)，医疗=卡通化(4)
+assign O_def_mode = O_task_mode ? 3'd0 : 3'd4;
 
 endmodule
