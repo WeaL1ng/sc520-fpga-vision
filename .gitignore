@@ -1,0 +1,4 @@
+﻿# 构建产物（体积大、可由源码重建）
+td_project/camera_to_dsi_display_Runs/
+*.bit
+*.log
