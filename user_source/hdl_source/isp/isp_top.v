@@ -449,7 +449,6 @@ luma_stats #(
     .I_rst_n      (I_rst_n),
     .I_tdata      (ls_pipe_tdata),
     .I_tvalid     (ls_pipe_tvalid),
-    .I_tuser      (ls_pipe_tuser),    // ★ v3：帧首对齐，让 ΣY 窗口不会永久滑移
     .O_sum        (O_ae_sum),
     .O_clip       (O_ae_clip),
     .O_dark       (),
