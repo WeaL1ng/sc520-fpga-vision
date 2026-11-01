@@ -1660,6 +1660,28 @@ isp_top u_isp_top (
     // ⚠ 这些 reg 的**声明**已上移到文件顶部的"P6 声明区"（必须早于
     //   `u_hdmi_mixer` 例化处的使用，否则 TD/ModelSim 会先按 1 位隐式线网使用，
     //   报 `HDL-7225 'S_ae_ae_h' is already implicitly declared`，屏上显示就是错的）。
+    // ========================================================================
+    // ★ v3 修正（2026-11-01）：AE 状态行**每帧**刷一次
+    // ------------------------------------------------------------------------
+    //  原实现只在 "AE/AG/饱和变化 或 按键" 时才翻跨域标志。后果：
+    //  AE 一旦落进 ±3% 死区不再动作，屏上的**平均亮度**与**过曝计数**就永久冻结
+    //  在"收敛那一刻" —— 而这两个数正是判断"高光保护在不在工作""画面到底多亮"
+    //  的唯一现场证据，演示时最可能被问。
+    //  做法：把 ISP 域的每帧翻转脉冲 S_ae_tog 同步到本域，OR 进翻转条件。
+    //  代价：OSD 每帧重绘一次（16.7 ms），本来就该这样。
+    // ========================================================================
+    reg S_frm_t1, S_frm_t2, S_frm_t3;
+    always @(posedge S_24m_clk or negedge S_rst_n) begin
+        if (!S_rst_n) begin
+            S_frm_t1 <= 1'b0; S_frm_t2 <= 1'b0; S_frm_t3 <= 1'b0;
+        end else begin
+            S_frm_t1 <= S_ae_tog;      // ISP 域每采集帧翻转 → 2FF 同步
+            S_frm_t2 <= S_frm_t1;
+            S_frm_t3 <= S_frm_t2;
+        end
+    end
+    wire S_frm_new = S_frm_t2 ^ S_frm_t3;   // 新一帧的统计已经落下
+
     always @(posedge S_24m_clk or negedge S_rst_n) begin
         if (!S_rst_n) begin
             S_ae_osd_tgl  <= 1'b0;
@@ -1669,7 +1691,7 @@ isp_top u_isp_top (
             S_ae_osd_ae_d <= S_ae;
             S_ae_osd_ag_d <= S_ag;
             if ((S_ae != S_ae_osd_ae_d) || (S_ag != S_ae_osd_ag_d) || S_auto_tog
-                || (S_ae_sat != S_ae_osd_sat_d))
+                || (S_ae_sat != S_ae_osd_sat_d) || S_frm_new)   // ★ v3：每帧都刷
                 S_ae_osd_tgl <= ~S_ae_osd_tgl;
             S_ae_osd_sat_d <= S_ae_sat;
         end

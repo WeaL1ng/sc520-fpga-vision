@@ -5,13 +5,12 @@
 //      O_sum  : ΣY                （32 bit，720p 满幅 = 921600×255 = 235,008,000 < 2^32）
 //      O_clip : Y >= CLIP_TH 的像素数（高光保护用）
 //      O_dark : Y <= DARK_TH 的像素数（死黑检测用）
-//      O_dark : Y <= DARK_TH 的像素数（死黑检测用）
-//  并在帧末锁存 + 翻转一个跨域握手标志。
+//  帧末锁存 + 翻转一个跨域握手标志；
+//  帧首由 `I_tuser` 强制对齐拍计数器（v3 新增，见主时序）。
 //  ⚠ **平均亮度不在这里算**（曾经在这里，布线后成了本域最差路径，见 §3 的实测记录）。
-//  并在帧末锁存 + 翻转一个跨域握手标志。
 //
 //  ---------------------------------------------------------------------------
-//  ★ 为什么放在 ISP 域（`axi4s_video_aclk` = MIPI_RX_BYTE_CLK ≈ 60 MHz）
+//  ★ 为什么放在 ISP 域（`axi4s_video_aclk` = MIPI_RX_BYTE_CLK，**实测 103.52 MHz**）
 //  ---------------------------------------------------------------------------
 //  P5 已经用实测数字定过这件事（见 target_detect_96.v 头注释）：
 //      MIPI_RX_BYTE_CLK  59.995 MHz 需求，实测 77.954 MHz ⇒ +29.9%
@@ -76,6 +75,11 @@ module luma_stats #(
     // ---- 与 target_detect_96 同一个 tap 点：awb 的 96 bit 输出 ----
     input  wire [95:0] I_tdata,      // p0{R,G,B} p1{R,G,B} p2{R,G,B} p3{R,G,B}
     input  wire        I_tvalid,
+    // ★ v3 新增：帧首对齐脉冲（高有效）。
+    //   tuser 落在消隐期（tvalid=0），所以**不能**拿它结算帧（tvalid&&tuser 永不成立，
+    //   这正是 P5 上板"永远 NONE"的原因）；但它**可以**用来复位拍计数器 —— 接上以后，
+    //   丢拍/多拍只错一帧，不会永久滑移。见主时序里的 I_tuser 分支。
+    input  wire        I_tuser,
 
     // ---- 每帧一组结果（帧末更新，帧内完全稳定）----
     output reg  [31:0] O_sum,        // ΣY（本帧）
@@ -211,7 +215,15 @@ module luma_stats #(
         end else begin
             O_frame_done <= 1'b0;                 // 默认单拍
 
-            if (I_tvalid_r) begin
+            // ★ v3：帧首对齐优先级最高 —— 一拍把三个累加器清零，本帧从编号 0 重新数。
+            //   代价：若 tuser 与某个有效拍同拍（正常不会），该拍不计入
+            //   （最多 4 像素 / 921600，可忽略）。
+            if (I_tuser) begin
+                S_beat <= 18'd0;
+                S_sum  <= 32'd0;
+                S_clip <= 20'd0;
+                S_dark <= 20'd0;
+            end else if (I_tvalid_r) begin
                 if (w_frame_end) begin
                     // ---- 帧末：本拍**计入**后再锁存（共 230400 个有效拍）----
                     O_sum        <= w_sum_nxt;

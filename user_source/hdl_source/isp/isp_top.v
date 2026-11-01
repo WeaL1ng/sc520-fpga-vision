@@ -137,11 +137,25 @@ module isp_top (
   wire [127:0] awb_O_tdata_128;  //synthesis keep
 
   // ---------------------------------------------------------------------------
-  // tready 链：与 lab2 逐字符一致，保持原样
+  // tready 链 —— ★ 2026-11-01（v3 修正）：删掉原来的三条 assign
   // ---------------------------------------------------------------------------
-  assign awb_O_tready  = gb_O_tready;
-  assign gb_O_tready   = ct_O_tready;      // ★ P4：tready 链再串一级
-  assign ct_O_tready   = O_tready;
+  // 原来写的是：
+  //     assign awb_O_tready = gb_O_tready;
+  //     assign gb_O_tready  = ct_O_tready;
+  //     assign ct_O_tready  = O_tready;
+  // 问题：`awb_O_tready / gb_O_tready / ct_O_tready` 这三个网**同时是模块的 output 端口**
+  //   （见下面三个例化的 .O_tready(...)），再被 assign 驱动 ⇒ 一根线两个驱动源；
+  //   而 gb/ct 的 .I_tready 又接回 awb_O_tready，形成闭环：
+  //       awb_O_tready → gb.I_tready → gb 内部直通 → gb.O_tready → gb_O_tready → awb_O_tready
+  // 表现（两次构建的日志各一份）：
+  //   · 旧版：SYN-5078 WARNING "gb_O_tready has sel-loop, it will be optimized to const 1" —— 被悄悄折叠了；
+  //   · 顶层把 .O_tready 接成 1'b1 之后：TMR-2507 CRITICAL-WARNING "Combinational loop detected" ×3，
+  //     工具把连接切断才出网表。
+  // 修法：**不再自己驱动模块输出的网**。反压方向自后向前，由顶层 O_tready 直接给到两个分支的
+  //   输入端；两个分支的 .O_tready 输出（纯直通）不再回接任何东西。
+  // 等价性：顶层 `.O_tready(1'b1)` ⇒ gb/ct 的 I_tready 恒 1，与工具折叠后的网表完全一致，
+  //   数据通路一个字没动。
+  // ---------------------------------------------------------------------------
 
   assign O_tdata  = awb_O_tdata_128;
   assign O_tlast  = awb_O_tlast    ;
@@ -267,14 +281,14 @@ gray_binary_96 #(
     .I_tuser     (gb_pipe_tuser),
     .I_tdata     (gb_pipe_tdata),
     .I_tvalid    (gb_pipe_tvalid),
-    .I_tready    (awb_O_tready),
+    .I_tready    (O_tready),          // ★ v3：反压由顶层直接给；不再回接本模块自己的 O_tready
     .I_mode      (I_img_mode),
     .I_threshold (I_img_threshold),
     .O_tlast     (gb_O_tlast),
     .O_tuser     (gb_O_tuser),
     .O_tdata     (gb_O_tdata),
     .O_tvalid    (gb_O_tvalid),
-    .O_tready    (gb_O_tready)
+    .O_tready    ()                   // ★ v3：纯直通输出，不回接（原先是自环的一半）
 );
 
 // ---------------------------------------------------------------------------
@@ -331,13 +345,13 @@ cartoon_96 #(
     .I_tuser    (ct_pipe_tuser),
     .I_tdata    (ct_pipe_tdata),
     .I_tvalid   (ct_pipe_tvalid),
-    .I_tready   (awb_O_tready),
+    .I_tready   (O_tready),           // ★ v3：同上，反压由顶层直接给
     .I_grad_th  (I_cartoon_th),
     .O_tlast    (ct_O_tlast),
     .O_tuser    (ct_O_tuser),
     .O_tdata    (ct_O_tdata),
     .O_tvalid   (ct_O_tvalid),
-    .O_tready   (ct_O_tready)
+    .O_tready   ()                    // ★ v3：不回接（原先是自环的另一半）
 );
 
 // ---------------------------------------------------------------------------
@@ -435,6 +449,7 @@ luma_stats #(
     .I_rst_n      (I_rst_n),
     .I_tdata      (ls_pipe_tdata),
     .I_tvalid     (ls_pipe_tvalid),
+    .I_tuser      (ls_pipe_tuser),    // ★ v3：帧首对齐，让 ΣY 窗口不会永久滑移
     .O_sum        (O_ae_sum),
     .O_clip       (O_ae_clip),
     .O_dark       (),

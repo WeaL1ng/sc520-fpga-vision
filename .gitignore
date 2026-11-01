@@ -2,3 +2,4 @@
 td_project/camera_to_dsi_display_Runs/
 *.bit
 *.log
+*.logw
