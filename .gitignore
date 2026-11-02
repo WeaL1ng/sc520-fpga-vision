@@ -3,3 +3,8 @@ td_project/camera_to_dsi_display_Runs/
 *.bit
 *.log
 *.logw
+
+# TD 运行时与中间文件
+*.db
+*.lock.f
+td_project/camera_to_dsi_display_devicesetting.cfg
