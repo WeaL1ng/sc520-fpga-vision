@@ -14,10 +14,21 @@
 | `user_source/constraints_source/pin.adc` | 引脚约束 |
 | `td_project/camera_to_dsi_display.al` | 工程文件，TD 打开这个 |
 | `td_project/camera_to_dsi_display.sdc` | 时序约束 |
-| `td_project/camera_to_dsi_display_Runs/` | 构建产物 |
-| └ `phy_1/camera_to_dsi_display.bit` | **烧写用位流** |
+| `td_project/camera_to_dsi_display_Runs/` | 构建产物（`*.bit`、`*.db` 未入库，见下） |
 | └ `phy_1/route.qor` / `camera_to_dsi_display_phy.area` / `final_timing.rpt` | 时序与面积证据 |
 | `SHA256SUMS.txt` | 上述产物的校验和，可用来确认"bit 出自这份源码" |
+
+> **位流、演示视频、技术文档**不在仓库内（体积大），请到本仓库 **Releases → `v3-20261101`** 下载：
+>
+> | 附件 | 说明 |
+> |---|---|
+> | `camera_to_dsi_display.bit` | 烧写用位流（1.7 MB） |
+> | `…三分钟版.mp4` | 演示视频，179.8 s / 1080p30 |
+> | `…技术文档-修订版4.docx` | 技术文档 |
+>
+> 克隆下来的仓库是**源码工程**：`Runs/` 下只有时序与面积报告，没有 `*.bit` 和 `*.db`。
+> 需要位流时，要么用 Release 里的，要么在 TD 里重新跑 syn/phy 生成。
+
 
 ## 2. 本版（v3）相对上一版改了什么
 
