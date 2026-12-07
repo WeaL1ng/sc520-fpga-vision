@@ -1,0 +1,49 @@
+# vsim -c -quiet -lib work tb_key_mode_ctrl -do "run -all; quit -f" 
+# Start time: 17:17:25 on Sep 19,2026
+# run -all
+# 
+# ========================================================
+#  tb_key_mode_ctrl -- key_mode_ctrl functional self-check
+#    CLK_FREQ_HZ  = 50000
+#    DEBOUNCE     = 1 ms  (50 cycles)
+#    LONGPRESS    = 2 ms  (100 cycles)
+# ========================================================
+# 
+# [T0] reset behaviour
+#   [PASS] T0 O_mode reset value : got=0 exp=0
+#   [PASS] T0 O_btn_ae reset value : got=3 exp=3
+# 
+# [T1] short press KEY0 -> mode[0] toggles (below long-press threshold)
+#   [PASS] T1 mode[0] should become 1 : got=1 exp=1
+#   [PASS] T1 mode[1] should stay 0 : got=0 exp=0
+#   [PASS] T1 AE gate should return 1 : got=1 exp=1
+# 
+# [T2] short press KEY0 again -> mode[0] toggles back to 0
+#   [PASS] T2 mode[0] should toggle back to 0 : got=0 exp=0
+# 
+# [T3] long press KEY0 -> mode[0] must NOT toggle, AE gate opens
+#   [PASS] T3 during long press AE gate should be 0 : got=0 exp=0
+#   [PASS] T3 after long press mode[0] should still be 0 : got=0 exp=0
+#   [PASS] T3 after release AE gate should return 1 : got=1 exp=1
+# 
+# [T4] short press KEY1 -> mode[1] toggles, mode[0] unchanged
+#   [PASS] T4 mode[1] should become 1 : got=1 exp=1
+#   [PASS] T4 mode[0] should still be 0 : got=0 exp=0
+#   [PASS] T4 AE gate (key1) should return 1 : got=1 exp=1
+# 
+# [T5] long press KEY1 -> mode[1] must NOT toggle
+#   [PASS] T5 during long press AE gate (key1) should be 0 : got=0 exp=0
+#   [PASS] T5 after long press mode[1] should still be 1 : got=1 exp=1
+# 
+# [T6] glitches shorter than debounce must not toggle mode
+#   [PASS] T6 mode should be unchanged after glitches : got=2 exp=2
+# 
+# ========================================================
+#  PASSED 15 checks, FAILED 0 checks
+#  *** ALL TESTS PASSED ***
+# ========================================================
+# 
+# ** Note: $finish    : tb_key_mode_ctrl.v(210)
+#    Time: 24510 us  Iteration: 1  Instance: /tb_key_mode_ctrl
+# End time: 17:17:26 on Sep 19,2026, Elapsed time: 0:00:01
+# Errors: 0, Warnings: 0

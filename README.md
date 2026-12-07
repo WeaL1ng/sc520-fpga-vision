@@ -32,39 +32,37 @@ SC520CS ──MIPI 2lane RAW10──> D-PHY ──> CSI 解包 ──> RAW10 解
 | AE | 目标亮度 112，死区 ±3%，过曝 2% 强制降曝光，每 2 帧动作一次 |
 | 串口 | 921600 8N1；STATUS 2 Hz；命令 ACK；抓拍 160×120 RGB565 |
 
-## 2. 目录结构
+## 2. 工程树
 
 ```
 .
 ├─ README.md
-├─ td_project/
-│   ├─ camera_to_dsi_display.al       TD 工程（顶层 design_top_wrapper）
-│   └─ camera_to_dsi_display.sdc      时序约束
-├─ user_source/
-│   ├─ hdl_source/                    自研 RTL：顶层 / ISP / DDR / HDMI / 检测 / AE / 串口 / 抓拍
-│   ├─ constraints_source/pin.adc     引脚约束
-│   └─ ip_source/                     PLL / FIFO / 除法器等 IP
-└─ 上位机软件/
-    ├─ mdlink_gui.py / mdlink.py      tkinter 上位机与协议库
-    ├─ mdctl.ps1 / probe_cmd.ps1      无 Python 的命令行工具与 ACK 时序探测
-    ├─ snap_capture.py                抓拍脚本
-    └─ README.md / 手工测试卡         使用说明与测试清单
+├─ rtl/             RTL 源码：顶层 / ISP / DDR / HDMI / 检测 / AE / 串口 / 抓拍
+├─ constraints/     引脚约束 pin.adc
+├─ ip/              PLL / FIFO / 除法器等 IP
+├─ project/         TD 工程：camera_to_dsi_display.al + .sdc
+├─ sim/             testbench：tb + P1b/P3/P4/P5/P6/P7
+├─ tools/           构建 / 校验 / 打包脚本
+├─ host/            PC 上位机：GUI、mdlink 协议、抓拍、测试卡
+├─ doc/             设计、复盘、交接、验收、工程分析
+└─ bitstream/       位流说明（位流不入库，见 Release）
 ```
 
-> `td_project/camera_to_dsi_display_Runs/`（综合/布线数据库、位流、报告）**不入库**，重新构建即可生成。
+> `project/camera_to_dsi_display_Runs/`（综合/布线数据库、位流、报告）不入库，重新构建即可生成。
 
 ## 3. 构建
 
-1. 用 TD 6.2 打开 `td_project/camera_to_dsi_display.al`，确认器件 `PH1P35MDG324`、Speed `-3`；
+1. 用 TD 6.2 打开 `project/camera_to_dsi_display.al`，确认器件 `PH1P35MDG324`、Speed `-3`；
 2. 依次运行 `syn_1`（综合）→ `phy_1`（布局布线）→ bitgen；
-3. 产物：`td_project/camera_to_dsi_display_Runs/phy_1/camera_to_dsi_display.bit`。
+3. 产物：`project/camera_to_dsi_display_Runs/phy_1/camera_to_dsi_display.bit`。
 
 注意事项（都踩过）：
 
 - **构建路径必须全 ASCII**（中文路径会失败）；
 - 命令行 TD 读的是 `_Runs/<run>/*.prj`，不是 `.al`；新增 `.v` 必须同时登记 `.al`、`syn_1/*.prj`、`phy_1/*.prj`，否则报 `HDL-8007 black box`，而 TD 仍会“成功”产出新时间戳的位流（假成功）；
 - `set sp 1` 只能放在 `phy_1/settings.cfg`；要真正重综合，`start_step` 必须为 `read_design`；
-- 构建结果核对：`route.qor` 的 WNS/TNS/违例、`*.area` 的 ERAM=71 / DSP=11。
+- 构建结果核对：`route.qor` 的 WNS/TNS/违例、`*.area` 的 ERAM=71 / DSP=11；
+- `tools/` 里的脚本是在旧目录（`user_source/`、`td_project/`）下写的，直接跑前先改路径。
 
 ## 4. 运行
 
@@ -73,12 +71,12 @@ SC520CS ──MIPI 2lane RAW10──> D-PHY ──> CSI 解包 ──> RAW10 解
 3. 上位机：
 
 ```powershell
-cd 上位机软件
+cd host
 python mdlink_gui.py            # 选 COM 口与 921600，点“连接”
 python mdlink_gui.py --console --port COM5 --seconds 6   # 无窗口自检
 ```
 
-4. 点“抓拍一张”，约 0.45 s 后画面区出现 160×120 RGB565 缩略图，PNG 存到 `上位机软件/snaps/`。
+4. 点“抓拍一张”，约 0.45 s 后画面区出现 160×120 RGB565 缩略图，PNG 存到 `host/snaps/`。
 
 ## 5. 串口协议（mdlink）
 
@@ -103,5 +101,6 @@ python mdlink_gui.py --console --port COM5 --seconds 6   # 无窗口自检
 
 ## 8. 版本
 
-- 2026-11-02：整理为核心的源码仓库（源码 + 上位机 + 说明），位流与报告见 Release；
+- 2026-12-07：按工程树重排（`rtl / constraints / ip / project / sim / tools / host / doc / bitstream`），`.al` 相对路径同步更新；
+- 2026-11-02：整理为核心的源码仓库，位流与报告见 Release；
 - 2026-11-01：v3 —— 修 clip 千分比换算、拆 tready 组合环、OSD 每帧刷新，WNS +0.180 ns。

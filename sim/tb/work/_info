@@ -1,0 +1,50 @@
+m255
+K4
+z2
+13
+!s112 1.1
+!i10d 8192
+!i10e 25
+!i10f 100
+cModel Technology
+Z0 dC:/Users/28226/Desktop/siti2/sim/tb
+vkey_mode_ctrl
+Z1 !s110 1789809445
+!i10b 1
+!s100 <VUUokbH_IA0hbZnKkLYV0
+IPR58nYCi2QnofESZe2@1M3
+Z2 V`JN@9S9cnhjKRR_L]QIcM3
+R0
+w1789742482
+8C:\Users\28226\Desktop\siti2\rtl_vendor\anlogic_example\lab_ex4_all_features_SC500_720P\lab_ex4_all_features\user_source\hdl_source\key_mode_ctrl.v
+FC:\Users\28226\Desktop\siti2\rtl_vendor\anlogic_example\lab_ex4_all_features_SC500_720P\lab_ex4_all_features\user_source\hdl_source\key_mode_ctrl.v
+L0 6
+Z3 OV;L;10.3c;59
+r1
+!s85 0
+31
+!s108 1789809445.357000
+!s107 C:\Users\28226\Desktop\siti2\rtl_vendor\anlogic_example\lab_ex4_all_features_SC500_720P\lab_ex4_all_features\user_source\hdl_source\key_mode_ctrl.v|
+!s90 -quiet|-work|work|C:\Users\28226\Desktop\siti2\rtl_vendor\anlogic_example\lab_ex4_all_features_SC500_720P\lab_ex4_all_features\user_source\hdl_source\key_mode_ctrl.v|
+!i113 1
+Z4 o-quiet -work work
+vtb_key_mode_ctrl
+R1
+!i10b 1
+!s100 ihn:ZQLBl:1>:FGQT5_f31
+Io2;C6ND65_0B_2X`L2f4Q2
+R2
+R0
+w1789809424
+8tb_key_mode_ctrl.v
+Ftb_key_mode_ctrl.v
+L0 27
+R3
+r1
+!s85 0
+31
+!s108 1789809445.395000
+!s107 tb_key_mode_ctrl.v|
+!s90 -quiet|-work|work|tb_key_mode_ctrl.v|
+!i113 1
+R4

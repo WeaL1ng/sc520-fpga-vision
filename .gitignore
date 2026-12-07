@@ -1,5 +1,5 @@
 # 构建产物（体积大、可由源码重建）
-td_project/camera_to_dsi_display_Runs/
+project/camera_to_dsi_display_Runs/
 *.bit
 *.log
 *.logw
@@ -7,11 +7,17 @@ td_project/camera_to_dsi_display_Runs/
 # TD 运行时与中间文件
 *.db
 *.lock.f
-td_project/camera_to_dsi_display_devicesetting.cfg
+project/camera_to_dsi_display_devicesetting.cfg
+
+# 仿真编译产物
+sim/libs/
+sim/vopt/
+sim/transcript
+sim/vsim.wlf
 
 # 上位机运行时
 __pycache__/
 *.pyc
-上位机软件/snaps/
-上位机软件/out/
-上位机软件/evidence/
+host/snaps/
+host/out/
+host/evidence/
