@@ -1,4 +1,4 @@
-﻿# 构建产物（体积大、可由源码重建）
+# 构建产物（体积大、可由源码重建）
 td_project/camera_to_dsi_display_Runs/
 *.bit
 *.log
@@ -8,3 +8,10 @@ td_project/camera_to_dsi_display_Runs/
 *.db
 *.lock.f
 td_project/camera_to_dsi_display_devicesetting.cfg
+
+# 上位机运行时
+__pycache__/
+*.pyc
+上位机软件/snaps/
+上位机软件/out/
+上位机软件/evidence/
